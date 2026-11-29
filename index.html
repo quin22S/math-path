@@ -1002,8 +1002,8 @@ const ASSESS_N = G1.length * 2;
 
 /* ================= state + storage ================= */
 let S = null, RUN = null, SCREEN = 'loading', DATA = {}, PREV = null;
-const PRACTICE_TARGET = 8, CHECK_N = 10, CHECK_PASS = 9, REVIEW_N = 8, REVIEW_PASS = 7, KEEP_N = 5, KEEP_PASS = 4, REVIEWS_PER_DAY = 2;
-const GAP_REMEMBER = 2, GAP_MASTER = 7, KEEP_GAPS = [30, 60, 120], DAY = 86400000;
+const PRACTICE_TARGET = 8, CHECK_N = 10, CHECK_PASS = 9, REVIEW_N = 8, REVIEW_PASS = 7, KEEP_N = 5, KEEP_PASS = 4, REVIEWS_PER_DAY = 3;
+const GAP_REMEMBER = 2, GAP_MASTER = 7, KEEP_GAPS = [14, 21, 30], DAY = 86400000;
 const STAR_NAME = ['Not learned yet', 'Learned', 'Remembered', 'Mastered'];
 const REVIEW_LABEL = { remember: 'Remember check', master: 'Mastery check', keep: 'Keep-sharp review' };
 const startOfDay = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -1038,7 +1038,18 @@ function migrate(st) {
     if (st.phase === 'done') st.phase = 'path';
     st.v = 3;
   }
+  capKeep(st);
   return st;
+}
+function capKeep(st) {
+  for (const id in st.mods || {}) { const m = st.mods[id];
+    if (!m || m.stars < 3 || !m.due) continue;
+    const keeps = (m.reviews || []).filter(r => r.k === 'keep' && r.ok);
+    const base = Math.max(m.masteredAt || 0, keeps.length ? keeps[keeps.length - 1].d : 0);
+    if (!base) continue;
+    const cap = startOfDay(base) + KEEP_GAPS[Math.min(m.keep || 0, KEEP_GAPS.length - 1)] * DAY;
+    if (cap < m.due) m.due = cap;
+  }
 }
 let DB = null, dbWritable = true, dbBusy = false, dbPending = false, saveWhere = 'device';
 function saveLocal() { if (VIEW) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
@@ -1287,7 +1298,7 @@ const VIEWS = {
     }
     else if (k === 'check') { h2 = score >= CHECK_PASS - 1 ? 'So close!' : 'Good try!'; msg = `${score} of ${n} right. You need ${CHECK_PASS} to learn ${t}. Let's practice a little more, then try the check again.`; btns = bPractice() + bLesson + bPath(); }
     else if (pass) {
-      if (rk === 'master') { head = IC.burst; h2 = `You mastered ${t}!`; msg = `${score} of ${n} right. Third star earned. It will come back now and then to stay sharp.`; }
+      if (rk === 'master') { head = IC.burst; h2 = `You mastered ${t}!`; msg = `${score} of ${n} right. Third star earned. It comes back in ${KEEP_GAPS[0]} days to stay sharp.`; }
       else if (rk === 'remember') { h2 = 'You remembered it!'; msg = `${score} of ${n} right on ${t}. Second star earned! The mastery check comes in about a week.`; }
       else { h2 = 'Still sharp!'; msg = `${score} of ${n} right on ${t}. It stays mastered.`; }
       extra = `<div>${starRow(st.stars)}</div>`; btns = bPath('btn block');
@@ -1371,7 +1382,7 @@ function parentHTML() {
     const cnt = { m: 0, l: 0, p: 0, c: 0 }; ORDER.forEach(id => { const s = mstate(id); if (s.stars >= 3) cnt.m++; else if (s.stars >= 1) cnt.l++; else if (s.stage === 'practice') cnt.p++; else if (s.stage === 'check') cnt.c++; });
     h += `<div class="card stack"><h2>Skills progress</h2>
       <div class="statrow"><div class="stat"><b>${cnt.m}</b><span>mastered (3 stars)</span></div><div class="stat"><b>${cnt.l}</b><span>learned, still proving it</span></div><div class="stat"><b>${cnt.p}</b><span>practicing</span></div><div class="stat"><b>${cnt.c}</b><span>waiting for a check</span></div></div>
-      <p class="small muted">How a skill gets mastered: lesson and worked example → practice until ${PRACTICE_TARGET} in a row with no hints → ${CHECK_N}-question check, ${CHECK_PASS} right = Learned (1 star) → remember check ${GAP_REMEMBER} days later, ${REVIEW_PASS} of ${REVIEW_N} = Remembered (2 stars) → mastery check about a week after that, ${REVIEW_PASS} of ${REVIEW_N} = Mastered (3 stars). Then quick ${KEEP_N}-question reviews about 30, 60 and 120 days later. Any missed check sends the skill back to practice. Skills she knew on the 1st grade check skip the lesson but still have to pass every check.</p>
+      <p class="small muted">How a skill gets mastered: lesson and worked example → practice until ${PRACTICE_TARGET} in a row with no hints → ${CHECK_N}-question check, ${CHECK_PASS} right = Learned (1 star) → remember check ${GAP_REMEMBER} days later, ${REVIEW_PASS} of ${REVIEW_N} = Remembered (2 stars) → mastery check about a week after that, ${REVIEW_PASS} of ${REVIEW_N} = Mastered (3 stars). Then quick ${KEEP_N}-question keep-sharp reviews ${KEEP_GAPS[0]} days later, ${KEEP_GAPS[1]} days after that, then every ${KEEP_GAPS[2]} days. Up to ${REVIEWS_PER_DAY} checks a day. Any missed check sends the skill back to practice. Skills she knew on the 1st grade check skip the lesson but still have to pass every check.</p>
       <div class="tablewrap"><table class="ptable"><thead><tr><th>Skill</th><th>Status</th><th>Checks</th></tr></thead><tbody>`;
     let lastG = 0;
     for (const id of ORDER) { const m = BYID[id], s = mstate(id);
@@ -1435,7 +1446,7 @@ function buildCard() {
     if (missedCheck.length) { L.push(''); L.push('Missed on the check:'); missedCheck.slice(0, 10).forEach(a => L.push(`- ${BYID[a.s].title}: "${a.q}" She answered ${a.given}. Correct: ${a.ans}.`)); }
   }
   if (S.assess.doneAt) {
-    L.push(''); L.push(`Mastered (3 stars: passed the ${CHECK_N}-question check, a remember check, and a mastery check a week later): ${ORDER.filter(isMastered).map(id => BYID[id].title).join(', ') || 'none yet'}.`);
+    L.push(''); L.push(`Mastered (3 stars: passed the ${CHECK_N}-question check, a remember check, and a mastery check a week later): ${ORDER.filter(isMastered).map(id => { const m = mstate(id); return `${BYID[id].title}${m.due ? ` (keep-sharp review ${m.due <= Date.now() ? 'due now' : fmtD(m.due)})` : ''}`; }).join(', ') || 'none yet'}.`);
     const prov = ORDER.filter(id => isDone(id) && !isMastered(id)); if (prov.length) L.push(`Learned, still proving it: ${prov.map(id => { const m = mstate(id); return `${BYID[id].title} (${m.stars} ${pl(m.stars, 'star')}, ${REVIEW_LABEL[reviewKind(id)].toLowerCase()} ${m.due && m.due <= Date.now() ? 'due now' : m.due ? fmtD(m.due) : 'soon'})`; }).join('; ')}.`);
     const c = currentId();
     if (c) { const m = mstate(c);
@@ -1478,7 +1489,7 @@ For 1st grade skills she missed, teach the full module. For skills she knew, ski
 - Check: 10 questions, no hints, one try each. 9 of 10 means LEARNED (1 star), and she can start the next module. Fewer than 9: teach it a different way, practice more, then give the check again.
 - Remember check: about 2 days later, 8 questions, no hints. 7 of 8 means REMEMBERED (2 stars).
 - Mastery check: about a week after that, 8 questions, no hints. 7 of 8 means MASTERED (3 stars). Only call a skill mastered after this.
-- Keep-sharp reviews: 5 quick questions about 30, 60 and 120 days after mastery. 4 of 5 keeps it mastered.
+- Keep-sharp reviews: 5 quick questions 2 weeks after mastery, 3 weeks after that, then every month. 4 of 5 keeps it mastered.
 - Any missed check: back to practice and the 10-question check for that skill, then earn the stars again.
 
 4) STYLE
@@ -1514,11 +1525,19 @@ function startRound(id, kind) {
     const pool = kind === 'practice' ? ORDER.slice(0, ORDER.indexOf(id)).filter(isDone) : [];
     const mix = pool.length && Math.random() < .75;
     for (let i = 0; i < (mix ? 3 : 4); i++) qs.push(genUnique(id, avoid));
-    if (mix) { const rid = pick(pool), rq = genUnique(rid, avoid); rq.review = BYID[rid].title; rq.reviewId = rid; qs.splice(rnd(1, qs.length), 0, rq); }
+    if (mix) { const rid = pickReview(pool), rq = genUnique(rid, avoid); rq.review = BYID[rid].title; rq.reviewId = rid; qs.splice(rnd(1, qs.length), 0, rq); }
     if (kind === 'practice') { const m = mstate(id); if (m.stage === 'learn') m.stage = 'practice'; }
   }
   newRun(kind, id, qs); RUN.rk = rk;
   go('q'); speak(RUN.qs[0].say);
+}
+function pickReview(pool) {
+  const since = Date.now() - 14 * DAY, miss = {};
+  (S.miss || []).forEach(x => { if (x.d >= since) miss[x.id] = (miss[x.id] || 0) + 1; });
+  const w = pool.map(id => 1 + 2 * Math.min(miss[id] || 0, 3));
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < pool.length; i++) { r -= w[i]; if (r < 0) return pool[i]; }
+  return pool[pool.length - 1];
 }
 const PRAISE = ['Yes! That is right.', 'Great job!', 'You got it!', 'Nice work!', 'Correct!'];
 function logMiss(q, given) { if (!S.miss) S.miss = []; S.miss.push({ id: q.reviewId || RUN.id, q: qText(q), given: String(labelFor(q, given)), ans: String(labelFor(q, q.answer)), k: RUN.kind, d: Date.now() }); if (S.miss.length > 40) S.miss = S.miss.slice(-40); }
